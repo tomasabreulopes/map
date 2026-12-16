@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <title>Estradas Sinuosas | GMT Rotas</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.css">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, sans-serif; overflow: hidden; color: #172033; }
+    #app { display: flex; width: 100vw; height: 100dvh; }
+    #sidebar {
+      width: 350px; min-width: 350px; padding: 23px;
+      background: #fff; z-index: 2; overflow-y: auto;
+      box-shadow: 2px 0 15px #00000018;
+    }
+    .logo { font-size: 24px; font-weight: 800; color: #1685df; letter-spacing: .5px; }
+    .subtitle { color: #778092; font-size: 13px; margin: 7px 0 28px; line-height: 1.5; }
+    .route-title { font-size: 19px; font-weight: 700; margin-bottom: 20px; }
+    .field { margin-bottom: 15px; }
+    .field label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 7px; }
+    .field input {
+      width: 100%; padding: 13px; border: 1px solid #dce1e8;
+      border-radius: 9px; font-size: 14px; outline: none;
+    }
+    .field input:focus { border-color: #1685df; box-shadow: 0 0 0 3px #1685df18; }
+    #routeButton {
+      width: 100%; padding: 14px; border: 0; border-radius: 9px;
+      background: #1685df; color: white; font-size: 15px;
+      font-weight: 700; cursor: pointer; margin-top: 5px;
+    }
+    #routeButton:hover { background: #0867b6; }
+    #routeButton:disabled { opacity: .6; cursor: wait; }
+    #status { margin-top: 16px; font-size: 13px; color: #586273; line-height: 1.5; }
+    #routeInfo {
+      display: none; margin-top: 18px; padding: 15px;
+      background: #f1f7fd; border: 1px solid #dfedfa; border-radius: 11px;
+    }
+    #routeInfo h3 { margin: 0 0 12px; font-size: 15px; }
+    .stat { display: flex; justify-content: space-between; gap: 12px; margin: 9px 0; font-size: 13px; }
+    .stat strong { text-align: right; }
+    #routeType { font-size: 11px; color: #66758a; margin-top: 10px; }
+    .hint { margin-top: 25px; font-size: 12px; color: #8992a1; line-height: 1.5; }
+    #map { flex: 1; height: 100%; min-width: 0; }
+    @media (max-width: 650px) {
+      #app { flex-direction: column; }
+      #sidebar { width: 100%; min-width: 0; padding: 13px 15px; max-height: 47dvh; }
+      .logo { font-size: 19px; }
+      .subtitle { margin: 3px 0 12px; }
+      .route-title { font-size: 16px; margin-bottom: 10px; }
+      .field { margin-bottom: 8px; }
+      .field input { padding: 10px; }
+      #routeButton { padding: 11px; }
+      #status { margin-top: 8px; }
+      #routeInfo { margin-top: 9px; padding: 10px; }
+      .hint { display: none; }
+      #map { flex: 1; min-height: 0; }
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="logo">GMT ROTAS</div>
+    <div class="subtitle">Estradas Sinuosas — descobre percursos interessantes na região de Braga.</div>
+    <div class="route-title">Planear percurso</div>
+
+    <div class="field">
+      <label for="origin">📍 Origem</label>
+      <input id="origin" type="text" value="Braga, Portugal" placeholder="Ex.: Braga, Portugal">
+    </div>
+    <div class="field">
+      <label for="destination">🏁 Destino</label>
+      <input id="destination" type="text" placeholder="Ex.: Guimarães, Portugal">
+    </div>
+
+    <button id="routeButton">Encontrar percurso</button>
+    <div id="status">Introduz uma origem e um destino para começar.</div>
+
+    <section id="routeInfo">
+      <h3>Informações da rota</h3>
+      <div class="stat"><span>Distância</span><strong id="distance">—</strong></div>
+      <div class="stat"><span>Tempo estimado</span><strong id="duration">—</strong></div>
+      <div class="stat"><span>Pontuação</span><strong id="score">—</strong></div>
+      <div class="stat"><span>Aceleração lateral</span><strong id="gValue">—</strong></div>
+      <div id="routeType"></div>
+    </section>
+    <div class="hint">A rota apresentada depende dos dados devolvidos pela API Estradas Sinuosas.</div>
+  </aside>
+  <main id="map"></main>
+</div>
+
+<script type="module">
+  import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.mjs';
+
+  // CONFIGURAÇÃO:
+  // 1) Para testar sem a API da Pessoa B, mantém DEMO_MODE = true.
+  // 2) Quando a API estiver pronta, muda para false e confirma o URL com a Pessoa B.
+  // 3) Em produção, a API tem de estar publicada com HTTPS.
+  const API_URL = 'http://127.0.0.1:8000/rota';
+  const DEMO_MODE = true;
+
+  const map = new maplibregl.Map({
+    container: 'map',
+    style: 'https://tiles.openfreemap.org/styles/bright',
+    center: [-8.4265, 41.5454],
+    zoom: 11,
+    pitch: 50,
+    bearing: 0
+  });
+
+  map.addControl(new maplibregl.NavigationControl(), 'top-right');
+  map.addControl(new maplibregl.GeolocateControl({
+    positionOptions: { enableHighAccuracy: true },
+    trackUserLocation: true
+  }), 'top-right');
+
+  let originMarker;
+  let destinationMarker;
+  let mapReady = false;
+
+  map.on('load', () => {
+    map.addSource('openfreemap', {
+      url: 'https://tiles.openfreemap.org/planet',
+      type: 'vector'
+    });
+
+    map.addLayer({
+      id: '3d-buildings',
+      source: 'openfreemap',
+      'source-layer': 'building',
+      type: 'fill-extrusion',
+      minzoom: 14,
+      paint: {
+        'fill-extrusion-color': '#a8b5c5',
+        'fill-extrusion-height': [
+          'interpolate', ['linear'], ['zoom'],
+          14, 0, 16, ['get', 'render_height']
+        ],
+        'fill-extrusion-base': [
+          'interpolate', ['linear'], ['zoom'],
+          14, 0, 16, ['get', 'render_min_height']
+        ]
+      }
+    });
+
+    map.addSource('route', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] }
+    });
+
+    map.addLayer({
+      id: 'route-line',
+      type: 'line',
+      source: 'route',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#1685df',
+        'line-width': 6,
+        'line-opacity': 0.95
+      }
+    });
+
+    mapReady = true;
+  });
+
+  function setStatus(message, isError = false) {
+    const status = document.getElementById('status');
+    status.textContent = message;
+    status.style.color = isError ? '#c62828' : '#586273';
+  }
+
+  async function searchPlace(place) {
+    const url = 'https://photon.komoot.io/api/?q=' +
+      encodeURIComponent(place) + '&limit=1&lang=pt';
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Erro ao procurar o local: ' + place);
+
+    const data = await response.json();
+    if (!data.features || !data.features.length) {
+      throw new Error('Não foi encontrado o local: ' + place);
+    }
+    // MapLibre usa sempre [longitude, latitude].
+    return data.features[0].geometry.coordinates;
+  }
+
+  // Resposta de demonstração com o mesmo formato esperado da API da Pessoa B.
+  // É apenas uma linha de teste, não representa uma estrada real.
+  function getDemoRoute(start, end) {
+    const middle1 = [
+      start[0] + (end[0] - start[0]) * 0.33,
+      start[1] + (end[1] - start[1]) * 0.33 + 0.012
+    ];
+    const middle2 = [
+      start[0] + (end[0] - start[0]) * 0.66,
+      start[1] + (end[1] - start[1]) * 0.66 - 0.008
+    ];
+
+    return {
+      rota: [start, middle1, middle2, end],
+      distancia_km: 5.2,
+      tempo_minutos: 12,
+      pontuacao: 85,
+      g: 0.65
+    };
+  }
+
+  async function getRouteFromAPI(start, end) {
+    const response = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // Contrato proposto: a API recebe coordenadas [longitude, latitude].
+      body: JSON.stringify({ origem: start, destino: end })
+    });
+
+    if (!response.ok) {
+      throw new Error('A API respondeu com o erro ' + response.status +
+        '. Confirma se o servidor está ligado e se o URL está correto.');
+    }
+
+    return await response.json();
+  }
+
+  function validateRoute(data) {
+    if (!data || !Array.isArray(data.rota) || data.rota.length < 2) {
+      throw new Error('A resposta da API não contém "rota" com pelo menos duas coordenadas.');
+    }
+
+    for (const point of data.rota) {
+      if (!Array.isArray(point) || point.length < 2 ||
+          !Number.isFinite(Number(point[0])) ||
+          !Number.isFinite(Number(point[1]))) {
+        throw new Error('A API devolveu coordenadas inválidas. Usa [longitude, latitude].');
+      }
+    }
+  }
+
+  function drawRoute(routeData, origin, destination) {
+    const geometry = {
+      type: 'LineString',
+      coordinates: routeData.rota
+    };
+
+    map.getSource('route').setData({
+      type: 'Feature',
+      properties: {},
+      geometry
+    });
+
+    if (originMarker) originMarker.remove();
+    if (destinationMarker) destinationMarker.remove();
+
+    originMarker = new maplibregl.Marker({ color: '#1685df' })
+      .setLngLat(routeData.rota[0])
+      .setPopup(new maplibregl.Popup().setText('Origem: ' + origin))
+      .addTo(map);
+
+    destinationMarker = new maplibregl.Marker({ color: '#e53935' })
+      .setLngLat(routeData.rota[routeData.rota.length - 1])
+      .setPopup(new maplibregl.Popup().setText('Destino: ' + destination))
+      .addTo(map);
+
+    const bounds = new maplibregl.LngLatBounds();
+    routeData.rota.forEach(point => bounds.extend(point));
+    map.fitBounds(bounds, { padding: 65, maxZoom: 15, duration: 1100 });
+
+    const distance = Number(routeData.distancia_km);
+    const duration = Number(routeData.tempo_minutos);
+    const score = Number(routeData.pontuacao);
+    const g = Number(routeData.g);
+
+    document.getElementById('distance').textContent =
+      Number.isFinite(distance) ? distance.toFixed(1) + ' km' : 'Não indicado';
+    document.getElementById('duration').textContent =
+      Number.isFinite(duration) ? Math.round(duration) + ' min' : 'Não indicado';
+    document.getElementById('score').textContent =
+      Number.isFinite(score) ? score + '/100' : 'Não indicada';
+    document.getElementById('gValue').textContent =
+      Number.isFinite(g) ? g.toFixed(2) + ' g' : 'Não indicada';
+
+    document.getElementById('routeType').textContent =
+      DEMO_MODE ? 'Demonstração: rota fictícia para testar o desenho no mapa.' :
+      'Rota recebida da API Estradas Sinuosas.';
+    document.getElementById('routeInfo').style.display = 'block';
+  }
+
+  document.getElementById('routeButton').addEventListener('click', async () => {
+    const origin = document.getElementById('origin').value.trim();
+    const destination = document.getElementById('destination').value.trim();
+    const button = document.getElementById('routeButton');
+
+    if (!origin || !destination) {
+      setStatus('Preenche a origem e o destino.', true);
+      return;
+    }
+    if (!mapReady) {
+      setStatus('O mapa ainda está a carregar. Tenta novamente dentro de momentos.');
+      return;
+    }
+
+    button.disabled = true;
+    button.textContent = 'A calcular...';
+    setStatus('A procurar as localidades...');
+
+    try {
+      const start = await searchPlace(origin);
+      const end = await searchPlace(destination);
+
+      setStatus(DEMO_MODE
+        ? 'A gerar uma rota fictícia de demonstração...'
+        : 'A pedir uma rota à API Estradas Sinuosas...');
+
+      const routeData = DEMO_MODE
+        ? getDemoRoute(start, end)
+        : await getRouteFromAPI(start, end);
+
+      validateRoute(routeData);
+      drawRoute(routeData, origin, destination);
+      setStatus(DEMO_MODE
+        ? 'Rota de demonstração desenhada. Ainda não é uma rota real.'
+        : 'Rota recebida da API e desenhada no mapa.');
+    } catch (error) {
+      console.error(error);
+      setStatus(error.message || 'Ocorreu um erro ao calcular a rota.', true);
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Encontrar percurso';
+    }
+  });
+</script>
+</body>
+</html>
